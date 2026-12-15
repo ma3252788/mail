@@ -45,9 +45,13 @@ jobs:
         run: cargo clippy -p glue --features look-apple --all-targets -- -D warnings
 
   mac:
-    name: The system draws them (macos-15)
+    name: The system draws them (${{ matrix.system }})
     needs: cross
-    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [macos-15, macos-26, macos-15-intel]
+    runs-on: ${{ matrix.system }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
