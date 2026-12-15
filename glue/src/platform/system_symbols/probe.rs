@@ -173,8 +173,47 @@ fn what_a_first_drawing_costs() {
     println!("COST 40 icons shown again: {frame:?}");
 }
 
-/// The reason the app names a symbol's color: left to the system, a few
-/// symbols are drawn differently under the dark appearance.
+/// How many pixels of two drawings differ in how much they cover.
+fn differing(one: &Pixels, other: &Pixels) -> usize {
+    one.as_slice()
+        .iter()
+        .zip(other.as_slice())
+        .filter(|(one, other)| one.a != other.a)
+        .count()
+}
+
+/// The alphas of the pixels that differ, the most frequent pairs first.
+fn how(one: &Pixels, other: &Pixels) -> String {
+    let mut pairs = std::collections::BTreeMap::new();
+    for (one, other) in one.as_slice().iter().zip(other.as_slice()) {
+        if one.a != other.a {
+            *pairs.entry((one.a, other.a)).or_insert(0usize) += 1;
+        }
+    }
+    let mut pairs: Vec<_> = pairs.into_iter().collect();
+    pairs.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
+    pairs
+        .iter()
+        .take(5)
+        .map(|((one, other), count)| format!("{one} to {other} in {count}"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// The most covered pixel, premultiplied: the color the system drew with.
+fn color(pixels: &Pixels) -> String {
+    pixels
+        .as_slice()
+        .iter()
+        .max_by_key(|pixel| pixel.a)
+        .map(|pixel| format!("{} {} {} {}", pixel.r, pixel.g, pixel.b, pixel.a))
+        .unwrap_or_default()
+}
+
+/// A symbol is drawn at its own size on a sheet of this side, 8 pixels in.
+const SHEET: u32 = 72;
+
+/// Whichever appearance is the current one, the app draws the same pixels.
 #[cfg(target_os = "macos")]
 #[test]
 fn a_symbol_is_drawn_the_same_under_either_appearance() {
@@ -212,75 +251,33 @@ fn a_symbol_is_drawn_the_same_under_either_appearance() {
         }
     }
     println!(
-        "APPEARANCE {compared} symbols drawn under light and under dark; differ: [{}]",
+        "APPEARANCE {compared} symbols drawn by the app under light and under dark; differ: [{}]",
         differ.join(", ")
     );
     assert!(compared > 100, "{compared}");
     assert!(differ.is_empty(), "{differ:?}");
 }
 
-/// Each way of telling the system a symbol's color, drawn under the light
-/// appearance and under the dark one. The app's is the third.
+/// What the system does by itself, without the app's code: the symbols it
+/// has a second drawing of, which it takes under the dark appearance.
 #[cfg(target_os = "macos")]
 #[test]
-fn what_the_appearance_does_to_each_way_of_coloring() {
-    use objc2::rc::Retained;
+fn which_symbols_the_system_draws_differently_in_the_dark() {
     use objc2_app_kit::{
-        NSAppearance, NSAppearanceName, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSColor,
+        NSAppearance, NSAppearanceName, NSAppearanceNameAqua, NSAppearanceNameDarkAqua,
         NSCompositingOperation, NSFontWeightRegular, NSGraphicsContext, NSImage,
         NSImageSymbolConfiguration, NSImageSymbolScale,
     };
-    use objc2_foundation::{NSArray, NSPoint, NSRect, NSSize, NSString};
-    use std::collections::BTreeMap;
+    use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 
-    const WAYS: [&str; 5] = [
-        "no color asked for",
-        "monochrome",
-        "one palette color, then monochrome (the app's)",
-        "one palette color",
-        "a hierarchical color, then monochrome",
-    ];
-    const APP: usize = 2;
-    // A symbol is drawn at its own size on a sheet of this side, 8 pixels in.
-    const SHEET: u32 = 72;
-
-    let configured = |way: usize, name: &str| -> Option<Retained<NSImage>> {
-        // SAFETY: the weight is a constant of AppKit.
-        let regular = unsafe { NSFontWeightRegular };
-        let sized = NSImageSymbolConfiguration::configurationWithPointSize_weight_scale(
-            25.6,
-            regular,
-            NSImageSymbolScale::Medium,
-        );
-        let palette = NSImageSymbolConfiguration::configurationWithPaletteColors(
-            &NSArray::from_retained_slice(&[NSColor::blackColor()]),
-        );
-        let hierarchical =
-            NSImageSymbolConfiguration::configurationWithHierarchicalColor(&NSColor::blackColor());
-        let monochrome = NSImageSymbolConfiguration::configurationPreferringMonochrome();
-        let configuration = match way {
-            0 => sized,
-            1 => sized.configurationByApplyingConfiguration(&monochrome),
-            2 => sized
-                .configurationByApplyingConfiguration(&palette)
-                .configurationByApplyingConfiguration(&monochrome),
-            3 => sized.configurationByApplyingConfiguration(&palette),
-            _ => sized
-                .configurationByApplyingConfiguration(&hierarchical)
-                .configurationByApplyingConfiguration(&monochrome),
-        };
-        NSImage::imageWithSystemSymbolName_accessibilityDescription(
-            &NSString::from_str(name),
-            None,
-        )?
-        .imageWithSymbolConfiguration(&configuration)
-    };
-    let drawn = |image: &NSImage, appearance: &NSAppearanceName| -> Option<Pixels> {
+    // What it drew and the box it gave the symbol, with that appearance
+    // the current one.
+    let drawn = |image: &NSImage, appearance: &NSAppearanceName| {
         let appearance = NSAppearance::appearanceNamed(appearance).unwrap();
-        let pixels = RefCell::new(None);
+        let result = RefCell::new(None);
         let block = block2::RcBlock::new(|| {
-            *pixels.borrow_mut() = bitmap(SHEET, SHEET, |context| {
-                let size = image.size();
+            let size = image.size();
+            let pixels = bitmap(SHEET, SHEET, |context| {
                 let rect = NSRect::new(
                     NSPoint::new(8.0, f64::from(SHEET) - 8.0 - size.height),
                     NSSize::new(size.width, size.height),
@@ -298,113 +295,225 @@ fn what_the_appearance_does_to_each_way_of_coloring() {
                 graphics.flushGraphics();
                 NSGraphicsContext::restoreGraphicsState_class();
             });
+            *result.borrow_mut() = pixels.map(|pixels| (pixels, (size.width, size.height)));
         });
         appearance.performAsCurrentDrawingAppearance(&block);
         drop(block);
-        pixels.into_inner()
-    };
-    let differing = |one: &Pixels, other: &Pixels| {
-        one.as_slice()
-            .iter()
-            .zip(other.as_slice())
-            .filter(|(one, other)| one.a != other.a)
-            .count()
-    };
-    // The alphas of the pixels that differ, the most frequent pairs first.
-    let how = |one: &Pixels, other: &Pixels| {
-        let mut pairs = BTreeMap::new();
-        for (one, other) in one.as_slice().iter().zip(other.as_slice()) {
-            if one.a != other.a {
-                *pairs.entry((one.a, other.a)).or_insert(0usize) += 1;
-            }
-        }
-        let mut pairs: Vec<_> = pairs.into_iter().collect();
-        pairs.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
-        pairs
-            .iter()
-            .take(5)
-            .map(|((one, other), count)| format!("{one} to {other} in {count}"))
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
-    // The most covered pixel, premultiplied: the color the system drew with.
-    let color = |pixels: &Pixels| {
-        pixels
-            .as_slice()
-            .iter()
-            .max_by_key(|pixel| pixel.a)
-            .map(|pixel| format!("{} {} {} {}", pixel.r, pixel.g, pixel.b, pixel.a))
-            .unwrap_or_default()
+        result.into_inner()
     };
 
-    // SAFETY: the names are constants of AppKit.
-    let (light, dark) = unsafe { (NSAppearanceNameAqua, NSAppearanceNameDarkAqua) };
+    // SAFETY: the names and the weight are constants of AppKit.
+    let (light, dark, regular) = unsafe {
+        (
+            NSAppearanceNameAqua,
+            NSAppearanceNameDarkAqua,
+            NSFontWeightRegular,
+        )
+    };
     autoreleasepool(|_| {
-        let mut under_light: Vec<Vec<Option<Pixels>>> = Vec::new();
+        let (mut compared, mut second, mut boxes) = (0, Vec::new(), Vec::new());
+        for names in LISTS {
+            let name = newest(names).unwrap();
+            let configuration = NSImageSymbolConfiguration::configurationWithPointSize_weight_scale(
+                25.6,
+                regular,
+                NSImageSymbolScale::Medium,
+            );
+            // One image, made before either appearance is the current one.
+            let both = NSImage::imageWithSystemSymbolName_accessibilityDescription(
+                &NSString::from_str(name),
+                None,
+            )
+            .and_then(|image| image.imageWithSymbolConfiguration(&configuration))
+            .and_then(|image| Some((drawn(&image, light)?, drawn(&image, dark)?)));
+            let Some(((in_light, box_light), (in_dark, box_dark))) = both else {
+                continue;
+            };
+            compared += 1;
+            if box_light != box_dark {
+                boxes.push(format!("{name} {box_light:?} and {box_dark:?}"));
+            }
+            let pixels = differing(&in_light, &in_dark);
+            if pixels > 0 {
+                second.push(format!("{name} {pixels}"));
+                println!(
+                    "DARK {name}: drawn with {} under light and {} under dark; \
+                     alpha from light to dark: {}",
+                    color(&in_light),
+                    color(&in_dark),
+                    how(&in_light, &in_dark)
+                );
+            }
+        }
+        println!(
+            "DARK {compared} symbols, each one image drawn under light and under dark; \
+             the system draws {} differently [{}]; own box differs for {} [{}]",
+            second.len(),
+            second.join(", "),
+            boxes.len(),
+            boxes.join(", ")
+        );
+    });
+}
+
+/// Whichever style is the current one, as the app makes a symbol and as it
+/// draws it, the app draws the same pixels.
+#[cfg(target_os = "ios")]
+#[test]
+fn a_symbol_is_drawn_the_same_under_either_style() {
+    use objc2_ui_kit::{UITraitCollection, UIUserInterfaceStyle};
+
+    let under = |style: UIUserInterfaceStyle, name: &str| {
+        let traits = UITraitCollection::traitCollectionWithUserInterfaceStyle(style);
+        let drawn = RefCell::new(None);
+        let block = block2::RcBlock::new(|| {
+            *drawn.borrow_mut() = draw(name, 32, 32);
+        });
+        traits.performAsCurrentTraitCollection(&block);
+        drop(block);
+        drawn.into_inner()
+    };
+    let (mut compared, mut differ) = (0, Vec::new());
+    for names in LISTS {
+        let name = newest(names).unwrap();
+        let in_light = under(UIUserInterfaceStyle::Light, name);
+        let in_dark = under(UIUserInterfaceStyle::Dark, name);
+        let (Some(in_light), Some(in_dark)) = (in_light, in_dark) else {
+            continue;
+        };
+        compared += 1;
+        let pixels = in_light
+            .as_slice()
+            .iter()
+            .zip(in_dark.as_slice())
+            .filter(|(light, dark)| light != dark)
+            .count();
+        if pixels > 0 {
+            differ.push(format!("{name} {pixels}"));
+        }
+    }
+    println!(
+        "STYLE {compared} symbols drawn by the app under light and under dark; differ: [{}]",
+        differ.join(", ")
+    );
+    assert!(compared > 100, "{compared}");
+    assert!(differ.is_empty(), "{differ:?}");
+}
+
+/// What the system does by itself, without the app's code: the symbols it
+/// draws differently for the dark style, and by which way the style
+/// reaches a symbol.
+#[cfg(target_os = "ios")]
+#[test]
+fn which_symbols_the_system_draws_differently_in_the_dark() {
+    use objc2::rc::Retained;
+    use objc2_core_foundation::{CGPoint, CGRect, CGSize};
+    use objc2_foundation::NSString;
+    use objc2_ui_kit::{
+        UIGraphicsPopContext, UIGraphicsPushContext, UIImage, UIImageSymbolConfiguration,
+        UIImageSymbolScale, UIImageSymbolWeight, UITraitCollection, UIUserInterfaceStyle,
+    };
+
+    const WAYS: [&str; 3] = [
+        "named in the image's configuration",
+        "the current one as the image is made",
+        "the current one as the image is drawn",
+    ];
+    let traits = UITraitCollection::traitCollectionWithUserInterfaceStyle;
+    // Run `work` with that style the current one.
+    let current = |style: UIUserInterfaceStyle, work: &dyn Fn()| {
+        let block = block2::RcBlock::new(work);
+        traits(style).performAsCurrentTraitCollection(&block);
+    };
+    let made = |name: &str, style: Option<UIUserInterfaceStyle>| -> Option<Retained<UIImage>> {
+        let sized = UIImageSymbolConfiguration::configurationWithPointSize_weight_scale(
+            25.6,
+            UIImageSymbolWeight::Regular,
+            UIImageSymbolScale::Medium,
+        );
+        let name = NSString::from_str(name);
+        match style {
+            Some(style) => UIImage::systemImageNamed_withConfiguration(
+                &name,
+                Some(&sized.configurationWithTraitCollection(Some(&traits(style)))),
+            ),
+            None => UIImage::systemImageNamed_withConfiguration(&name, Some(&sized)),
+        }
+    };
+    // What the system drew, and the box it gave the symbol.
+    let painted = |image: &UIImage| {
+        // SAFETY: nothing else has this image.
+        let size = unsafe { image.size() };
+        let pixels = bitmap(SHEET, SHEET, |context| {
+            CGContext::save_g_state(Some(context));
+            CGContext::translate_ctm(Some(context), 0.0, f64::from(SHEET));
+            CGContext::scale_ctm(Some(context), 1.0, -1.0);
+            let rect = CGRect::new(CGPoint::new(8.0, 8.0), CGSize::new(size.width, size.height));
+            // SAFETY: the context is pushed and popped on this thread,
+            // around one drawing call.
+            unsafe { UIGraphicsPushContext(context) };
+            image.drawInRect(rect);
+            // SAFETY: as above.
+            unsafe { UIGraphicsPopContext() };
+            CGContext::restore_g_state(Some(context));
+        })?;
+        Some((pixels, (size.width, size.height)))
+    };
+    // The symbol under one style, the style reaching it by one of `WAYS`.
+    let shown = |way: usize, name: &str, style: UIUserInterfaceStyle| match way {
+        0 => painted(&*made(name, Some(style))?),
+        1 => {
+            let image = RefCell::new(None);
+            current(style, &|| *image.borrow_mut() = made(name, None));
+            painted(&*image.into_inner()?)
+        }
+        _ => {
+            let image = made(name, None)?;
+            let result = RefCell::new(None);
+            current(style, &|| *result.borrow_mut() = painted(&image));
+            result.into_inner()
+        }
+    };
+
+    autoreleasepool(|_| {
         for (way, label) in WAYS.iter().enumerate() {
-            let (mut compared, mut differ, mut first) = (0, Vec::new(), String::new());
-            let mut row = Vec::new();
+            let (mut compared, mut second, mut boxes) = (0, Vec::new(), Vec::new());
+            let mut first = String::new();
             for names in LISTS {
                 let name = newest(names).unwrap();
-                let both = configured(way, name).and_then(|image| {
-                    Some((
-                        image.isTemplate(),
-                        drawn(&image, light)?,
-                        drawn(&image, dark)?,
-                    ))
-                });
-                let Some((template, in_light, in_dark)) = both else {
-                    row.push(None);
+                let in_light = shown(way, name, UIUserInterfaceStyle::Light);
+                let in_dark = shown(way, name, UIUserInterfaceStyle::Dark);
+                let (Some((in_light, box_light)), Some((in_dark, box_dark))) = (in_light, in_dark)
+                else {
                     continue;
                 };
                 compared += 1;
-                let colors = format!(
-                    "a template: {template}, drawn with {} under light and {} under dark",
-                    color(&in_light),
-                    color(&in_dark)
-                );
                 if compared == 1 {
-                    first = format!("{name} is {colors}");
+                    first = format!(
+                        "{name} is drawn with {} under light and {} under dark",
+                        color(&in_light),
+                        color(&in_dark)
+                    );
+                }
+                if box_light != box_dark {
+                    boxes.push(format!("{name} {box_light:?} and {box_dark:?}"));
                 }
                 let pixels = differing(&in_light, &in_dark);
                 if pixels > 0 {
-                    differ.push(format!("{name} {pixels}"));
+                    second.push(format!("{name} {pixels}"));
                     println!(
-                        "WAY {label}: {name} is {colors}; alpha from light to dark: {}",
+                        "DARK the style {label}: {name}: alpha from light to dark: {}",
                         how(&in_light, &in_dark)
                     );
                 }
-                row.push(Some(in_light));
             }
             println!(
-                "WAY {label}: {compared} symbols; alpha differs between light and dark for {} [{}]; {first}",
-                differ.len(),
-                differ.join(", ")
-            );
-            under_light.push(row);
-        }
-        for (way, label) in WAYS.iter().enumerate() {
-            if way == APP {
-                continue;
-            }
-            let mut differ = Vec::new();
-            let pairs = under_light[way].iter().zip(&under_light[APP]);
-            for (names, (this, app)) in LISTS.iter().zip(pairs) {
-                if let (Some(this), Some(app)) = (this, app) {
-                    let pixels = differing(this, app);
-                    if pixels > 0 {
-                        differ.push(format!(
-                            "{} {pixels} ({})",
-                            newest(names).unwrap(),
-                            how(app, this)
-                        ));
-                    }
-                }
-            }
-            println!(
-                "WAY {label} against the app's, both under light: alpha differs for {} [{}]",
-                differ.len(),
-                differ.join("; ")
+                "DARK the style {label}: {compared} symbols; the system draws {} differently \
+                 [{}]; own box differs for {} [{}]; {first}",
+                second.len(),
+                second.join(", "),
+                boxes.len(),
+                boxes.join(", ")
             );
         }
     });

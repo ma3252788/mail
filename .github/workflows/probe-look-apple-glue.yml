@@ -118,7 +118,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        system: [macos-15, macos-26, macos-15-intel]
+        system: [macos-14, macos-15, macos-26]
     runs-on: ${{ matrix.system }}
     timeout-minutes: 30
     steps:
@@ -135,3 +135,56 @@ jobs:
       - name: And one at a time
         if: ${{ !cancelled() }}
         run: cargo test -p glue --features look-apple -- --test-threads=1
+
+  phone:
+    name: A simulated iPhone draws them
+    needs: cross
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      TARGET: aarch64-apple-ios-sim
+      SIMCTL_CHILD_RUST_BACKTRACE: "1"
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          rustup target add "$TARGET"
+          sw_vers; xcodebuild -version; rustc -vV; cargo -V
+      - name: Build the tests of the app's files
+        run: cargo test -p glue --features look-apple --target "$TARGET" --lib --no-run
+      - name: Start an iPhone
+        run: |
+          xcrun simctl list runtimes
+          # The oldest iOS here that the app runs on (17 and later), on any iPhone.
+          xcrun simctl list devices available -j > devices.json
+          python3 - devices.json > device.txt <<'PY'
+          import json, re, sys
+          found = []
+          for runtime, devices in json.load(open(sys.argv[1]))["devices"].items():
+              version = re.search(r"iOS-([0-9]+)-([0-9]+)", runtime)
+              if not version or int(version.group(1)) < 17:
+                  continue
+              for device in devices:
+                  if device["name"].startswith("iPhone"):
+                      found.append(((int(version.group(1)), int(version.group(2))), device["name"], device["udid"]))
+          found.sort()
+          print(found[0][2])
+          print("iOS %d.%d on %s, of %d iPhones" % (*found[0][0], found[0][1], len(found)), file=sys.stderr)
+          PY
+          device=$(cat device.txt)
+          echo "DEVICE=$device" >> "$GITHUB_ENV"
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl list devices | grep -i booted
+      - name: The tests of the app's files
+        run: |
+          export CARGO_TARGET_AARCH64_APPLE_IOS_SIM_RUNNER="xcrun simctl spawn $DEVICE"
+          cargo test -p glue --features look-apple --target "$TARGET" --lib -- --nocapture
+      - name: And one at a time
+        if: ${{ !cancelled() }}
+        run: |
+          export CARGO_TARGET_AARCH64_APPLE_IOS_SIM_RUNNER="xcrun simctl spawn $DEVICE"
+          cargo test -p glue --features look-apple --target "$TARGET" --lib -- --test-threads=1

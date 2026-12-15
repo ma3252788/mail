@@ -7,7 +7,7 @@ use objc2_core_graphics::CGContext;
 use objc2_foundation::NSString;
 use objc2_ui_kit::{
     UIGraphicsPopContext, UIGraphicsPushContext, UIImage, UIImageSymbolConfiguration,
-    UIImageSymbolScale, UIImageSymbolWeight,
+    UIImageSymbolScale, UIImageSymbolWeight, UITraitCollection, UIUserInterfaceStyle,
 };
 
 /// Whether this system has a symbol of that name.
@@ -27,10 +27,12 @@ impl Symbol {
             UIImageSymbolWeight::Regular,
             UIImageSymbolScale::Medium,
         );
-        // Every layer in the one color, whichever way of coloring the symbol
-        // would choose itself: that one can follow the system's appearance.
-        let monochrome = UIImageSymbolConfiguration::configurationPreferringMonochrome();
-        let configuration = configuration.configurationByApplyingConfiguration(Some(&monochrome));
+        // The drawing for the light style, whichever the system is in: an
+        // image keeps what was drawn, and on a Mac the system has a second
+        // drawing of a few symbols for the dark one (`appkit.rs`).
+        let light =
+            UITraitCollection::traitCollectionWithUserInterfaceStyle(UIUserInterfaceStyle::Light);
+        let configuration = configuration.configurationWithTraitCollection(Some(&light));
         UIImage::systemImageNamed_withConfiguration(&NSString::from_str(name), Some(&configuration))
             .map(Self)
     }

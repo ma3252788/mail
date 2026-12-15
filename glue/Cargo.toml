@@ -12,7 +12,7 @@ look-apple = [
     "dep:objc2-core-graphics",
     "objc2-core-foundation/CFCGTypes",
     "objc2-app-kit/objc2-core-graphics",
-    "objc2-app-kit/NSColor",
+    "objc2-app-kit/NSAppearance",
     "objc2-app-kit/NSFontDescriptor",
     "objc2-app-kit/NSGraphics",
     "objc2-app-kit/NSGraphicsContext",
@@ -22,6 +22,8 @@ look-apple = [
     "objc2-ui-kit/UIImage",
     "objc2-ui-kit/UIImageConfiguration",
     "objc2-ui-kit/UIImageSymbolConfiguration",
+    "objc2-ui-kit/UIInterface",
+    "objc2-ui-kit/UITraitCollection",
 ]
 
 [dependencies]
@@ -45,6 +47,7 @@ i-slint-common = { version = "=1.19.1", features = ["fontconfig-dlopen"] }
 objc2 = { version = "0.6", default-features = false, features = ["std"] }
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-core-foundation", "NSAccessibility", "NSApplication", "NSButton", "NSControl", "NSDockTile", "NSImage", "NSResponder", "NSRunningApplication", "NSScreen", "NSSpellChecker", "NSView", "NSWindow", "NSWorkspace"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-core-foundation", "NSAppleEventManager", "NSArray", "NSBundle", "NSData", "NSDictionary", "NSError", "NSGeometry", "NSNotification", "NSOperation", "NSOrthography", "NSRange", "NSSet", "NSString", "NSTextCheckingResult", "NSURL", "NSUserDefaults"] }
+block2 = { version = "0.6", default-features = false, features = ["std"] }
 
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
 objc2 = { version = "0.6", default-features = false, features = ["std"] }
@@ -61,7 +64,8 @@ objc2-ui-kit = { version = "0.3", default-features = false, features = ["std", "
 cfg_aliases = "0.2"
 slint-build = "1.19.1"
 
-# Only the probe's own test of the two appearances needs these.
-[target.'cfg(target_os = "macos")'.dev-dependencies]
+# Only the probe's own tests of the two styles on an iPhone need these:
+# they make a style the current one around a block.
+[target.'cfg(target_os = "ios")'.dev-dependencies]
 block2 = { version = "0.6", default-features = false, features = ["std"] }
-objc2-app-kit = { version = "0.3", default-features = false, features = ["block2", "NSAppearance"] }
+objc2-ui-kit = { version = "0.3", default-features = false, features = ["block2"] }
