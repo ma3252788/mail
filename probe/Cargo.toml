@@ -18,6 +18,11 @@ i-slint-core = { version = "=1.19.1", default-features = false, features = ["dra
 # Writes the contact sheets; the version the app's `image` already builds.
 png = "0.18"
 
+# Without this, fontique links fontconfig when it is built and needs its
+# headers on the machine. With it the library is loaded when a font is asked for.
+[target.'cfg(target_os = "linux")'.dependencies]
+i-slint-common = { version = "=1.19.1", features = ["fontconfig-dlopen"] }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = { version = "0.6", default-features = false, features = ["std"] }
 objc2-app-kit = { version = "0.3", default-features = false, features = [

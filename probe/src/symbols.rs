@@ -161,6 +161,60 @@ fn write_png(path: &Path, frame: &Frame) {
     writer.write_image_data(&frame.bytes()).expect("the sheet is written");
 }
 
+/// Shows every role's symbol in boxes of `side` at `scale`, twice, and
+/// compares the frame with the symbols' own pixels at that size.
+fn through_slint(
+    report: &mut Report,
+    roles: &[Role],
+    images: &BTreeMap<String, Image>,
+    shown: &[Image],
+    side: u32,
+    scale: f32,
+) -> Difference {
+    let ink = [0u8, 0, 0];
+    let paper = [255u8, 255, 255];
+    let layout = Layout::square(side, side + 8, 4, 16);
+    let stage = Stage::new(false);
+    stage.arrange(shown, &layout, scale, Some(ink), paper);
+    let started = Instant::now();
+    let frame = stage.draw();
+    let first = started.elapsed().as_secs_f64() * 1e3;
+    let started = Instant::now();
+    let second = stage.draw();
+    let next = started.elapsed().as_secs_f64() * 1e3;
+
+    let wanted = (side as f32 * scale).round() as u32;
+    let mut here = Difference::default();
+    let mut touching = Vec::new();
+    for (index, role) in roles.iter().enumerate() {
+        let place = stage::place(&layout, index, (16, 16), scale);
+        let source = images.get(&role.name).and_then(|image| pixels(image, wanted));
+        let (left, top) = layout.origin(index);
+        let edge = |value: u32| (value as f32 * scale + 0.5).floor() as i32;
+        let cell = [edge(left), edge(top), edge(left + layout.pitch), edge(top + layout.pitch)];
+        let difference = blend::compare(&frame, &place, cell, source.as_ref(), Some(ink), paper);
+        if !difference.none() || place.asked != (wanted, wanted) {
+            println!("      {} ({}) at {place:?}: {difference:?}", role.role, role.name);
+            here.resized |= place.asked != (wanted, wanted);
+        }
+        here.add(difference);
+        if source.as_ref().and_then(margins).is_some_and(|ink| ink.contains(&0)) && !touching.contains(&role.name) {
+            touching.push(role.name.clone());
+        }
+    }
+    report.check(
+        here.none() && frame.pixels == second.pixels,
+        format!(
+            "{side} px at {scale} ({wanted}x{wanted}): {} pixels differ from the symbols' own, {} spilled, from the exact blend at most {:.2}; frame {first:.2} ms, again {next:.2} ms; ink at an edge: {}",
+            here.not_as_renderer,
+            here.spilled,
+            here.from_exact,
+            if touching.is_empty() { String::from("none") } else { touching.join(", ") },
+        ),
+    );
+    here
+}
+
 pub fn run(table: &Path, private: &Path, upload: &Path) -> u32 {
     let mut report = Report { failures: 0 };
     std::fs::create_dir_all(private).expect("the private folder is made");
@@ -358,8 +412,6 @@ pub fn run(table: &Path, private: &Path, upload: &Path) -> u32 {
     }
 
     println!("== through Slint ==");
-    let ink = [0u8, 0, 0];
-    let paper = [255u8, 255, 255];
     let shown: Vec<Image> =
         roles.iter().map(|role| images.get(&role.name).cloned().unwrap_or_default()).collect();
     let mut total = Difference::default();
@@ -367,46 +419,7 @@ pub fn run(table: &Path, private: &Path, upload: &Path) -> u32 {
     // the image kept. The other scales draw anew in their first frame.
     for scale in [SCALES[2], SCALES[0], SCALES[1]] {
         for &side in &SIZES {
-            let layout = Layout::square(side, side + 8, 4, 16);
-            let stage = Stage::new(false);
-            stage.arrange(&shown, &layout, scale, Some(ink), paper);
-            let started = Instant::now();
-            let frame = stage.draw();
-            let first = started.elapsed().as_secs_f64() * 1e3;
-            let started = Instant::now();
-            let second = stage.draw();
-            let next = started.elapsed().as_secs_f64() * 1e3;
-
-            let wanted = (side as f32 * scale).round() as u32;
-            let mut here = Difference::default();
-            let mut touching = Vec::new();
-            for (index, role) in roles.iter().enumerate() {
-                let place = stage::place(&layout, index, (16, 16), scale);
-                let source = images.get(&role.name).and_then(|image| pixels(image, wanted));
-                let (left, top) = layout.origin(index);
-                let edge = |value: u32| (value as f32 * scale + 0.5).floor() as i32;
-                let cell = [edge(left), edge(top), edge(left + layout.pitch), edge(top + layout.pitch)];
-                let difference = blend::compare(&frame, &place, cell, source.as_ref(), Some(ink), paper);
-                if !difference.none() || place.asked != (wanted, wanted) {
-                    println!("      {} ({}) at {place:?}: {difference:?}", role.role, role.name);
-                    here.resized |= place.asked != (wanted, wanted);
-                }
-                here.add(difference);
-                if source.as_ref().and_then(margins).is_some_and(|ink| ink.contains(&0)) && !touching.contains(&role.name) {
-                    touching.push(role.name.clone());
-                }
-            }
-            total.add(here);
-            report.check(
-                here.none() && frame.pixels == second.pixels,
-                format!(
-                    "{side} px at {scale} ({wanted}x{wanted}): {} pixels differ from the symbols' own, {} spilled, from the exact blend at most {:.2}; frame {first:.2} ms, again {next:.2} ms; ink at an edge: {}",
-                    here.not_as_renderer,
-                    here.spilled,
-                    here.from_exact,
-                    if touching.is_empty() { String::from("none") } else { touching.join(", ") },
-                ),
-            );
+            total.add(through_slint(&mut report, &roles, &images, &shown, side, scale));
         }
         if scale == SCALES[2] {
             memory.mark("after Slint showed all five sizes at scale 2");
@@ -417,6 +430,18 @@ pub fn run(table: &Path, private: &Path, upload: &Path) -> u32 {
         total.from_renderer, total.from_exact
     );
     memory.mark("after every size at every scale");
+
+    // Not in the app's five sizes and three scales: the Apple look's compact
+    // toolbar has icons of 22 px, and an iPhone's screen has a scale of 3.
+    println!("== for the record: 22 px, and a scale of 3 ==");
+    let mut extra = Difference::default();
+    for (side, scale) in [(22u32, 1.0f32), (22, 2.0), (14, 3.0), (16, 3.0), (18, 3.0), (20, 3.0), (22, 3.0), (24, 3.0)] {
+        extra.add(through_slint(&mut report, &roles, &images, &shown, side, scale));
+    }
+    println!(
+        "over these: largest difference from the renderer's own steps {}, from the exact blend {:.2}",
+        extra.from_renderer, extra.from_exact
+    );
 
     println!("== contact sheets (sealed) ==");
     let mut index = String::from("cell\trow\tcolumn\trole\tname\tin_this_system\n");

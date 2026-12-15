@@ -111,7 +111,7 @@ fn size_of(image: &Image) -> (u32, u32) {
     (size.width, size.height)
 }
 
-const FULL_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><rect width="16" height="16" fill="#000"/></svg>"#;
+const FULL_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><rect width="16" height="16" fill="#000"/></svg>"##;
 
 pub fn run() -> u32 {
     let mut report = Report { failures: 0 };

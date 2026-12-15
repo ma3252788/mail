@@ -13,9 +13,6 @@ defaults:
 env:
   CARGO_TERM_COLOR: never
   CARGO_INCREMENTAL: "0"
-  # fontique's fontconfig binding then loads the library when it is asked for
-  # a font, and needs no headers to build.
-  RUST_FONTCONFIG_DLOPEN: "1"
 
 jobs:
   linux:
@@ -76,8 +73,8 @@ jobs:
           grep -n '^members = \["plain"\]$' Cargo.toml
       - name: Build from the patched core
         run: |
-          cargo build -v --profile app -p plain 2>&1 | tee out/upload/plain-patched-build.log
-          cp target/app/plain out/plain-patched
+          cargo build -v --profile app -p probe-plain 2>&1 | tee out/upload/plain-patched-build.log
+          cp target/app/probe-plain out/plain-patched
           out/plain-patched | tee out/upload/plain-patched.log
       - name: The feature is off in that build
         run: |
@@ -100,10 +97,10 @@ jobs:
           echo "the two crates are the app's again, byte for byte ($first)" | tee out/upload/plain-pristine-tree.txt
       - name: Build from the core as it was
         run: |
-          cargo build -v --profile app -p plain 2>&1 | tee out/upload/plain-pristine-build.log
+          cargo build -v --profile app -p probe-plain 2>&1 | tee out/upload/plain-pristine-build.log
           # The core was compiled again, so the second program is not the first one's copy.
           grep -c -- '--crate-name i_slint_core ' out/upload/plain-pristine-build.log
-          cp target/app/plain out/plain-pristine
+          cp target/app/probe-plain out/plain-pristine
           out/plain-pristine | tee out/upload/plain-pristine.log
       - name: Compare the two programs
         run: |
