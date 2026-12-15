@@ -28,9 +28,9 @@ pub fn open_windows() -> Result<(AppWindow, ComposerWindow, ReaderWindow), slint
 #[cfg(all(test, system_symbols))]
 mod costs {
     use super::*;
+    use slint::Image;
     use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
     use slint::platform::{Platform, WindowAdapter};
-    use slint::Image;
     use std::rc::Rc;
     use std::time::{Duration, Instant};
 
