@@ -1,0 +1,39 @@
+// The three windows the app has, each showing icons by role, and what the
+// look hands the Rust code, exported as the app's ui/app.slint exports it.
+import { Icons } from "@look/icons.slint";
+
+export * from "look-host.slint";
+
+export component AppWindow inherits Window {
+    width: 64px;
+    height: 32px;
+    Image {
+        x: 4px;
+        y: 4px;
+        width: 16px;
+        height: 16px;
+        source: Icons.archive;
+        colorize: #000000;
+    }
+
+    Image {
+        x: 28px;
+        y: 4px;
+        width: 24px;
+        height: 24px;
+        source: Icons.folder-move;
+        colorize: #000000;
+    }
+}
+
+export component ComposerWindow inherits Window {
+    Image {
+        source: Icons.compose;
+    }
+}
+
+export component ReaderWindow inherits Window {
+    Image {
+        source: Icons.reply;
+    }
+}

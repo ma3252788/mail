@@ -1,0 +1,2 @@
+# The two Slint crates are copies of the app's vendored ones; keep their bytes.
+crates/** -text -whitespace

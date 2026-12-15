@@ -1,0 +1,11 @@
+# A probe, not a product: it compiles the files the app gets for the
+# Apple-style look's system symbols, as the app has them, against the app's
+# own copy of Slint's core with the patch that adds images the app draws.
+[workspace]
+members = ["glue"]
+exclude = ["crates"]
+resolver = "3"
+
+[patch.crates-io]
+i-slint-core = { path = "crates/i-slint-core" }
+i-slint-renderer-software = { path = "crates/i-slint-renderer-software" }

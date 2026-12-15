@@ -1,0 +1,65 @@
+name: probe-look-apple-glue
+on:
+  push:
+    branches: [tmp/probe-look-apple-glue]
+permissions:
+  contents: read
+concurrency:
+  group: probe-look-apple-glue
+  cancel-in-progress: true
+defaults:
+  run:
+    shell: bash
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  cross:
+    name: The app's files compile for a Mac and an iPhone
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy --component rustfmt --no-self-update
+          rustup default stable
+          rustup target add aarch64-apple-darwin aarch64-apple-ios
+          uname -a; rustc -vV; cargo -V; cargo clippy -V
+      - name: Formatting
+        run: cargo fmt --all --check
+      - name: A Mac, with the look
+        if: ${{ !cancelled() }}
+        run: cargo clippy -p glue --features look-apple --target aarch64-apple-darwin --all-targets -- -D warnings
+      - name: An iPhone, with the look
+        if: ${{ !cancelled() }}
+        run: cargo clippy -p glue --features look-apple --target aarch64-apple-ios --all-targets -- -D warnings
+      - name: A Mac, without the look
+        if: ${{ !cancelled() }}
+        run: cargo clippy -p glue --target aarch64-apple-darwin --all-targets -- -D warnings
+      - name: Linux, with the look
+        if: ${{ !cancelled() }}
+        run: cargo clippy -p glue --features look-apple --all-targets -- -D warnings
+
+  mac:
+    name: The system draws them (macos-15)
+    needs: cross
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          sw_vers; rustc -vV; cargo -V
+      - name: The tests of the app's files
+        run: cargo test -p glue --features look-apple -- --nocapture
+      - name: And one at a time
+        if: ${{ !cancelled() }}
+        run: cargo test -p glue --features look-apple -- --test-threads=1
