@@ -31,7 +31,9 @@ slint = { version = "1.19.1", default-features = false, features = [
     "unstable-fontique-012",
     "compat-1-2",
 ] }
-i-slint-core = { version = "=1.19.1", default-features = false }
+# The app's line, with the decoders that the app gets through its window
+# backend: the generated code loads the look's own drawings with them.
+i-slint-core = { version = "=1.19.1", default-features = false, features = ["image-decoders"] }
 
 # Without this, fontique links fontconfig when it is built and needs its
 # headers on the machine.
@@ -42,11 +44,9 @@ i-slint-common = { version = "=1.19.1", features = ["fontconfig-dlopen"] }
 objc2 = { version = "0.6", default-features = false, features = ["std"] }
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-core-foundation", "NSAccessibility", "NSApplication", "NSButton", "NSControl", "NSDockTile", "NSImage", "NSResponder", "NSRunningApplication", "NSScreen", "NSSpellChecker", "NSView", "NSWindow", "NSWorkspace"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-core-foundation", "NSAppleEventManager", "NSArray", "NSBundle", "NSData", "NSDictionary", "NSError", "NSGeometry", "NSNotification", "NSOperation", "NSOrthography", "NSRange", "NSSet", "NSString", "NSTextCheckingResult", "NSURL", "NSUserDefaults"] }
-block2 = { version = "0.6", default-features = false, features = ["std"] }
 
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
 objc2 = { version = "0.6", default-features = false, features = ["std"] }
-block2 = { version = "0.6", default-features = false, features = ["std"] }
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFArray", "CFBase", "CFDate", "CFDictionary", "CFError", "CFNumber", "CFRunLoop", "CFStream", "CFString", "CFURL"] }
 objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "objc2", "CGBitmapContext", "CGColorSpace", "CGContext", "CGImage"], optional = true }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSCalendar", "NSDictionary", "NSError", "NSSet", "NSString", "NSTimeZone"] }
