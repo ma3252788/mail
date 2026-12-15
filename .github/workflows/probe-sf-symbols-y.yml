@@ -1,0 +1,192 @@
+name: probe-sf-symbols-y
+on:
+  push:
+    branches: [tmp/probe-sf-symbols-y]
+permissions:
+  contents: read
+concurrency:
+  group: probe-sf-symbols-y
+  cancel-in-progress: true
+defaults:
+  run:
+    shell: bash
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+  # fontique's fontconfig binding then loads the library when it is asked for
+  # a font, and needs no headers to build.
+  RUST_FONTCONFIG_DLOPEN: "1"
+
+jobs:
+  linux:
+    name: The mechanism, without Apple
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          rustup target add aarch64-apple-darwin aarch64-apple-ios
+          mkdir -p out/upload
+          { uname -a; rustc -vV; cargo -V; } | tee out/upload/system.txt
+      - name: Build the probe
+        run: cargo build --release -p probe 2>&1 | tee out/upload/build.log
+      - name: Known pixels through Slint
+        run: target/release/probe mechanism | tee out/upload/mechanism.log
+      - name: The Mac's code compiles
+        if: ${{ !cancelled() }}
+        run: cargo check --release -p probe --target aarch64-apple-darwin 2>&1 | tee out/upload/check-macos.log
+      - name: The iPhone's code compiles
+        if: ${{ !cancelled() }}
+        run: cargo check --release -p probe --target aarch64-apple-ios 2>&1 | tee out/upload/check-ios.log
+      - name: The versions that were built
+        if: ${{ !cancelled() }}
+        run: cp Cargo.lock out/upload/Cargo.lock
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: ${{ !cancelled() }}
+        with:
+          name: route-y-linux
+          path: out/upload
+          retention-days: 1
+
+  plain:
+    name: Without the feature, the same program
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          mkdir -p out/upload
+          { uname -a; rustc -vV; cargo -V; } | tee out/upload/system.txt
+      - name: Only the program that leaves the feature off
+        run: |
+          # `probe` asks the core for `drawn-images`, which the core as it was
+          # does not have, so it is no member of either build.
+          sed -i 's/^members = \["probe", "plain"\]$/members = ["plain"]/' Cargo.toml
+          grep -n '^members = \["plain"\]$' Cargo.toml
+      - name: Build from the patched core
+        run: |
+          cargo build -v --profile app -p plain 2>&1 | tee out/upload/plain-patched-build.log
+          cp target/app/plain out/plain-patched
+          out/plain-patched | tee out/upload/plain-patched.log
+      - name: The feature is off in that build
+        run: |
+          grep -- '--crate-name i_slint_core ' out/upload/plain-patched-build.log \
+            | tr ' ' '\n' | grep -x -A1 -- '--cfg' | grep 'feature=' | sort -u | tr '\n' ' ' \
+            | tee out/upload/plain-core-features.txt
+          echo
+          grep -q 'feature="svg"' out/upload/plain-core-features.txt
+          if grep -q 'drawn-images' out/upload/plain-core-features.txt; then
+            echo "the build has the feature on"
+            exit 1
+          fi
+      - name: Take the patch out
+        run: |
+          git apply -R patches/slint-core/0007-drawn-images.patch
+          test ! -e crates/i-slint-core/graphics/image/drawn.rs
+          # The first commit holds the app's two crates as they are in its tree.
+          first=$(git rev-list --max-parents=0 HEAD)
+          git diff --stat --exit-code "$first" -- crates/
+          echo "the two crates are the app's again, byte for byte ($first)" | tee out/upload/plain-pristine-tree.txt
+      - name: Build from the core as it was
+        run: |
+          cargo build -v --profile app -p plain 2>&1 | tee out/upload/plain-pristine-build.log
+          # The core was compiled again, so the second program is not the first one's copy.
+          grep -c -- '--crate-name i_slint_core ' out/upload/plain-pristine-build.log
+          cp target/app/plain out/plain-pristine
+          out/plain-pristine | tee out/upload/plain-pristine.log
+      - name: Compare the two programs
+        run: |
+          {
+            sha256sum out/plain-patched out/plain-pristine
+            ls -l out/plain-patched out/plain-pristine
+          } | tee out/upload/plain-compared.txt
+          if cmp out/plain-patched out/plain-pristine; then
+            echo "the two programs are the same, byte for byte" | tee -a out/upload/plain-compared.txt
+          else
+            echo "the two programs DIFFER" | tee -a out/upload/plain-compared.txt
+            exit 1
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: ${{ !cancelled() }}
+        with:
+          name: route-y-plain
+          path: out/upload
+          retention-days: 1
+
+  macos:
+    name: The symbols (${{ matrix.os }})
+    needs: linux
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            may-fail: false
+    runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.may-fail }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
+      - name: What seals the pictures
+        run: python -m pip install --quiet cryptography
+      - name: System
+        run: |
+          mkdir -p out/upload
+          {
+            sw_vers
+            uname -m
+            sysctl -n hw.model
+            sysctl -n machdep.cpu.brand_string
+            sysctl -n hw.ncpu
+            sysctl -n hw.memsize
+          } | tee out/upload/system.txt
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          { rustc -vV; cargo -V; } | tee -a out/upload/system.txt
+      - name: Build the probe
+        run: cargo build --release -p probe 2>&1 | tee out/upload/build.log
+      # Before anything else on this machine asks for a symbol on the probe's behalf.
+      - name: The first lookup and the first drawing, in fresh processes
+        run: target/release/probe cold probe/table.tsv out/upload 15 | tee out/upload/cold.log
+      - name: Known pixels through Slint
+        if: ${{ !cancelled() }}
+        run: target/release/probe mechanism | tee out/upload/mechanism.log
+      - name: Every role's symbol
+        if: ${{ !cancelled() }}
+        run: target/release/probe symbols probe/table.tsv out/private out/upload | tee out/upload/symbols.log
+      - name: Seal the pictures
+        if: always()
+        run: |
+          # Only text is uploaded as it is. Pictures are in out/private alone,
+          # and leave the runner inside a packet that the public key locked.
+          mkdir -p out/upload
+          find out/upload -type f ! -name '*.txt' ! -name '*.log' ! -name '*.tsv' -print -delete
+          if [ -d out/private ] && [ -n "$(ls -A out/private)" ]; then
+            python probe/seal.py probe/outlines-key.pem out/private out/upload/sheets.sealed
+          fi
+          rm -rf out/private
+          ls -l out/upload
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: route-y-${{ matrix.os }}
+          path: out/upload
+          retention-days: 1

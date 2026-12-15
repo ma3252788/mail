@@ -1,0 +1,26 @@
+# A probe, not a product: it shows that Slint can display an image that the
+# system draws on demand at exactly the pixels it takes, with the app's own
+# copies of the two Slint crates it patches.
+[workspace]
+members = ["probe", "plain"]
+exclude = ["crates"]
+resolver = "3"
+
+[patch.crates-io]
+i-slint-core = { path = "crates/i-slint-core" }
+i-slint-renderer-software = { path = "crates/i-slint-renderer-software" }
+
+# The probe times drawing, so it is optimised. The app also links with thin
+# LTO in one codegen unit, which here would only make the runners build longer.
+[profile.release]
+opt-level = 3
+
+# The app's release profile, for `plain`: what a build without the new feature
+# links must not depend on the patch.
+[profile.app]
+inherits = "release"
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "unwind"
+strip = "symbols"

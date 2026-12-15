@@ -1,0 +1,15 @@
+[package]
+name = "plain"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# Slint as the app has it, with the core's new feature left off.
+[dependencies]
+slint = { version = "=1.19.1", default-features = false, features = [
+    "std",
+    "renderer-software",
+    "unstable-fontique-012",
+    "compat-1-2",
+] }
+i-slint-core = { version = "=1.19.1", default-features = false, features = ["svg", "image-decoders"] }
