@@ -3,11 +3,11 @@
 use super::Placed;
 use objc2::rc::Retained;
 use objc2_app_kit::{
-    NSCompositingOperation, NSFontWeightRegular, NSGraphicsContext, NSImage,
+    NSColor, NSCompositingOperation, NSFontWeightRegular, NSGraphicsContext, NSImage,
     NSImageSymbolConfiguration, NSImageSymbolScale,
 };
 use objc2_core_graphics::CGContext;
-use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
+use objc2_foundation::{NSArray, NSPoint, NSRect, NSSize, NSString};
 
 /// Whether this system has a symbol of that name.
 pub(super) fn exists(name: &str) -> bool {
@@ -23,13 +23,21 @@ impl Symbol {
     pub(super) fn new(name: &str, point_size: f64) -> Option<Self> {
         // SAFETY: the weight is a constant of AppKit.
         let regular = unsafe { NSFontWeightRegular };
+        let black = NSArray::from_retained_slice(&[NSColor::blackColor()]);
         let configuration = NSImageSymbolConfiguration::configurationWithPointSize_weight_scale(
             point_size,
             regular,
             NSImageSymbolScale::Medium,
         )
-        // Every layer in the one color, whichever way of coloring the symbol
-        // would choose itself: that one can follow the system's appearance.
+        // A color of the app's own. Left to choose one, the system takes it
+        // from the appearance it draws under, light or dark, and a few
+        // symbols come out differently in the two.
+        .configurationByApplyingConfiguration(
+            &NSImageSymbolConfiguration::configurationWithPaletteColors(&black),
+        )
+        // Naming a color asks for a palette, which draws some symbols in
+        // another way than the one color does, so the one color is asked
+        // for after it. Qt's icon engine names its color the same way.
         .configurationByApplyingConfiguration(
             &NSImageSymbolConfiguration::configurationPreferringMonochrome(),
         );

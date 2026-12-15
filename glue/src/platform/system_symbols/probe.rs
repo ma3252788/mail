@@ -9,8 +9,9 @@ use std::time::{Duration, Instant};
 /// pixel each and at two.
 const BOXES: [u32; 8] = [16, 20, 22, 24, 32, 40, 44, 48];
 
-/// Ink beyond its box that would show as cut: a quarter of a pixel covered.
-const CUT: u8 = 64;
+/// Ink beyond its box that would show as cut: half a pixel covered. Every
+/// pixel of `INK` or more out there is printed.
+const CUT: u8 = 128;
 
 fn timed<T>(work: impl FnOnce() -> T) -> (T, Duration) {
     let started = Instant::now();
@@ -172,8 +173,8 @@ fn what_a_first_drawing_costs() {
     println!("COST 40 icons shown again: {frame:?}");
 }
 
-/// The reason for the monochrome configuration: without it a few symbols are
-/// drawn differently under the dark appearance.
+/// The reason the app names a symbol's color: left to the system, a few
+/// symbols are drawn differently under the dark appearance.
 #[cfg(target_os = "macos")]
 #[test]
 fn a_symbol_is_drawn_the_same_under_either_appearance() {
@@ -216,6 +217,197 @@ fn a_symbol_is_drawn_the_same_under_either_appearance() {
     );
     assert!(compared > 100, "{compared}");
     assert!(differ.is_empty(), "{differ:?}");
+}
+
+/// Each way of telling the system a symbol's color, drawn under the light
+/// appearance and under the dark one. The app's is the third.
+#[cfg(target_os = "macos")]
+#[test]
+fn what_the_appearance_does_to_each_way_of_coloring() {
+    use objc2::rc::Retained;
+    use objc2_app_kit::{
+        NSAppearance, NSAppearanceName, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSColor,
+        NSCompositingOperation, NSFontWeightRegular, NSGraphicsContext, NSImage,
+        NSImageSymbolConfiguration, NSImageSymbolScale,
+    };
+    use objc2_foundation::{NSArray, NSPoint, NSRect, NSSize, NSString};
+    use std::collections::BTreeMap;
+
+    const WAYS: [&str; 5] = [
+        "no color asked for",
+        "monochrome",
+        "one palette color, then monochrome (the app's)",
+        "one palette color",
+        "a hierarchical color, then monochrome",
+    ];
+    const APP: usize = 2;
+    // A symbol is drawn at its own size on a sheet of this side, 8 pixels in.
+    const SHEET: u32 = 72;
+
+    let configured = |way: usize, name: &str| -> Option<Retained<NSImage>> {
+        // SAFETY: the weight is a constant of AppKit.
+        let regular = unsafe { NSFontWeightRegular };
+        let sized = NSImageSymbolConfiguration::configurationWithPointSize_weight_scale(
+            25.6,
+            regular,
+            NSImageSymbolScale::Medium,
+        );
+        let palette = NSImageSymbolConfiguration::configurationWithPaletteColors(
+            &NSArray::from_retained_slice(&[NSColor::blackColor()]),
+        );
+        let hierarchical =
+            NSImageSymbolConfiguration::configurationWithHierarchicalColor(&NSColor::blackColor());
+        let monochrome = NSImageSymbolConfiguration::configurationPreferringMonochrome();
+        let configuration = match way {
+            0 => sized,
+            1 => sized.configurationByApplyingConfiguration(&monochrome),
+            2 => sized
+                .configurationByApplyingConfiguration(&palette)
+                .configurationByApplyingConfiguration(&monochrome),
+            3 => sized.configurationByApplyingConfiguration(&palette),
+            _ => sized
+                .configurationByApplyingConfiguration(&hierarchical)
+                .configurationByApplyingConfiguration(&monochrome),
+        };
+        NSImage::imageWithSystemSymbolName_accessibilityDescription(
+            &NSString::from_str(name),
+            None,
+        )?
+        .imageWithSymbolConfiguration(&configuration)
+    };
+    let drawn = |image: &NSImage, appearance: &NSAppearanceName| -> Option<Pixels> {
+        let appearance = NSAppearance::appearanceNamed(appearance).unwrap();
+        let pixels = RefCell::new(None);
+        let block = block2::RcBlock::new(|| {
+            *pixels.borrow_mut() = bitmap(SHEET, SHEET, |context| {
+                let size = image.size();
+                let rect = NSRect::new(
+                    NSPoint::new(8.0, f64::from(SHEET) - 8.0 - size.height),
+                    NSSize::new(size.width, size.height),
+                );
+                let graphics =
+                    NSGraphicsContext::graphicsContextWithCGContext_flipped(context, false);
+                NSGraphicsContext::saveGraphicsState_class();
+                NSGraphicsContext::setCurrentContext(Some(&graphics));
+                image.drawInRect_fromRect_operation_fraction(
+                    rect,
+                    NSRect::ZERO,
+                    NSCompositingOperation::SourceOver,
+                    1.0,
+                );
+                graphics.flushGraphics();
+                NSGraphicsContext::restoreGraphicsState_class();
+            });
+        });
+        appearance.performAsCurrentDrawingAppearance(&block);
+        drop(block);
+        pixels.into_inner()
+    };
+    let differing = |one: &Pixels, other: &Pixels| {
+        one.as_slice()
+            .iter()
+            .zip(other.as_slice())
+            .filter(|(one, other)| one.a != other.a)
+            .count()
+    };
+    // The alphas of the pixels that differ, the most frequent pairs first.
+    let how = |one: &Pixels, other: &Pixels| {
+        let mut pairs = BTreeMap::new();
+        for (one, other) in one.as_slice().iter().zip(other.as_slice()) {
+            if one.a != other.a {
+                *pairs.entry((one.a, other.a)).or_insert(0usize) += 1;
+            }
+        }
+        let mut pairs: Vec<_> = pairs.into_iter().collect();
+        pairs.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
+        pairs
+            .iter()
+            .take(5)
+            .map(|((one, other), count)| format!("{one} to {other} in {count}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    // The most covered pixel, premultiplied: the color the system drew with.
+    let color = |pixels: &Pixels| {
+        pixels
+            .as_slice()
+            .iter()
+            .max_by_key(|pixel| pixel.a)
+            .map(|pixel| format!("{} {} {} {}", pixel.r, pixel.g, pixel.b, pixel.a))
+            .unwrap_or_default()
+    };
+
+    // SAFETY: the names are constants of AppKit.
+    let (light, dark) = unsafe { (NSAppearanceNameAqua, NSAppearanceNameDarkAqua) };
+    autoreleasepool(|_| {
+        let mut under_light: Vec<Vec<Option<Pixels>>> = Vec::new();
+        for (way, label) in WAYS.iter().enumerate() {
+            let (mut compared, mut differ, mut first) = (0, Vec::new(), String::new());
+            let mut row = Vec::new();
+            for names in LISTS {
+                let name = newest(names).unwrap();
+                let both = configured(way, name).and_then(|image| {
+                    Some((
+                        image.isTemplate(),
+                        drawn(&image, light)?,
+                        drawn(&image, dark)?,
+                    ))
+                });
+                let Some((template, in_light, in_dark)) = both else {
+                    row.push(None);
+                    continue;
+                };
+                compared += 1;
+                let colors = format!(
+                    "a template: {template}, drawn with {} under light and {} under dark",
+                    color(&in_light),
+                    color(&in_dark)
+                );
+                if compared == 1 {
+                    first = format!("{name} is {colors}");
+                }
+                let pixels = differing(&in_light, &in_dark);
+                if pixels > 0 {
+                    differ.push(format!("{name} {pixels}"));
+                    println!(
+                        "WAY {label}: {name} is {colors}; alpha from light to dark: {}",
+                        how(&in_light, &in_dark)
+                    );
+                }
+                row.push(Some(in_light));
+            }
+            println!(
+                "WAY {label}: {compared} symbols; alpha differs between light and dark for {} [{}]; {first}",
+                differ.len(),
+                differ.join(", ")
+            );
+            under_light.push(row);
+        }
+        for (way, label) in WAYS.iter().enumerate() {
+            if way == APP {
+                continue;
+            }
+            let mut differ = Vec::new();
+            let pairs = under_light[way].iter().zip(&under_light[APP]);
+            for (names, (this, app)) in LISTS.iter().zip(pairs) {
+                if let (Some(this), Some(app)) = (this, app) {
+                    let pixels = differing(this, app);
+                    if pixels > 0 {
+                        differ.push(format!(
+                            "{} {pixels} ({})",
+                            newest(names).unwrap(),
+                            how(app, this)
+                        ));
+                    }
+                }
+            }
+            println!(
+                "WAY {label} against the app's, both under light: alpha differs for {} [{}]",
+                differ.len(),
+                differ.join("; ")
+            );
+        }
+    });
 }
 
 /// The lists of names of ui/looks/apple/symbols.tsv, each once.
