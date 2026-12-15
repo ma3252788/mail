@@ -13,11 +13,8 @@ pub(super) fn exists(name: &str) -> bool {
     autoreleasepool(|_| symbol(name).is_some())
 }
 
-fn symbol(name: &str) -> Option<Retained<NSImage>> {
-    NSImage::imageWithSystemSymbolName_accessibilityDescription(&NSString::from_str(name), None)
-}
-
 /// The symbol in a box of `width` x `height` pixels, as the system draws it.
+/// `None` when this system has no symbol of that name.
 pub(super) fn draw(name: &str, width: u32, height: u32) -> Option<Pixels> {
     autoreleasepool(|_| {
         let (image, placed) = sized(name, width, height)?;
@@ -41,6 +38,11 @@ pub(super) fn draw(name: &str, width: u32, height: u32) -> Option<Pixels> {
             NSGraphicsContext::restoreGraphicsState_class();
         })
     })
+}
+
+/// The symbol of that name. `None` when this system has none.
+fn symbol(name: &str) -> Option<Retained<NSImage>> {
+    NSImage::imageWithSystemSymbolName_accessibilityDescription(&NSString::from_str(name), None)
 }
 
 /// The symbol at the box's point size, with where it goes in the box.

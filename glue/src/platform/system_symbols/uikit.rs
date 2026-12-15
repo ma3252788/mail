@@ -16,6 +16,7 @@ pub(super) fn exists(name: &str) -> bool {
 }
 
 /// The symbol in a box of `width` x `height` pixels, as the system draws it.
+/// `None` when this system has no symbol of that name.
 pub(super) fn draw(name: &str, width: u32, height: u32) -> Option<Pixels> {
     autoreleasepool(|_| {
         let (image, placed) = sized(name, width, height)?;

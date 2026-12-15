@@ -3,8 +3,7 @@
 //!
 //! `ui/looks/apple/symbols.tsv` names the symbol of each icon, and
 //! `scripts/check-looks.py` writes `roles` from it. The look's own drawings
-//! stay in the build: they show on other systems, and here for a symbol
-//! this system lacks.
+//! are its icons on other systems.
 
 mod roles;
 
@@ -19,15 +18,16 @@ use std::collections::HashMap;
 const NATURAL_SIZE: u32 = 24;
 
 thread_local! {
-    /// The symbols asked for so far, by name: `None` for one this system
-    /// lacks. Every window shows the same image of a symbol, which keeps
+    /// The image of each list of names asked for so far. Icons with the
+    /// same symbol show one image, in every window, and the image keeps
     /// what it drew.
-    static SYMBOLS: RefCell<HashMap<&'static str, Option<Image>>> =
+    static SYMBOLS: RefCell<HashMap<&'static [&'static str], Image>> =
         RefCell::new(HashMap::new());
 }
 
 /// Show the system's symbols as `window`'s icons. Each window has icons of
-/// its own, so each one calls this as it opens, before it draws.
+/// its own, so each one calls this as it opens, before it draws. The system
+/// is asked for a symbol only when an icon that shows it is drawn.
 pub(crate) fn show<'a, W>(window: &'a W)
 where
     W: ComponentHandle,
@@ -36,15 +36,13 @@ where
     roles::set(&Icons::get(window), symbol);
 }
 
-/// The image of the first of `names` that this system has.
-fn symbol(names: &[&'static str]) -> Option<Image> {
+/// The image of the newest of `names` that this system has.
+fn symbol(names: &'static [&'static str]) -> Image {
     SYMBOLS.with_borrow_mut(|symbols| {
-        names.iter().find_map(|&name| {
-            symbols
-                .entry(name)
-                .or_insert_with(|| system_symbols::image(name, NATURAL_SIZE))
-                .clone()
-        })
+        symbols
+            .entry(names)
+            .or_insert_with(|| system_symbols::image(names, NATURAL_SIZE))
+            .clone()
     })
 }
 
@@ -74,7 +72,6 @@ mod tests {
 
         show(&app);
 
-        // Every system the app runs on has this symbol.
         let shown = icons.get_archive();
         assert!(shown != own);
         let size = shown.size();
@@ -86,10 +83,9 @@ mod tests {
             (NATURAL_SIZE, NATURAL_SIZE)
         );
         assert!(pixels.as_slice().iter().any(|pixel| pixel.a == 255));
-        // A window that opens later shows the same image, and a name this
-        // system lacks gives way to the next one.
-        assert!(symbol(&["archivebox"]).is_some_and(|again| again == shown));
-        assert!(symbol(&["no.such.symbol", "archivebox"]).is_some_and(|next| next == shown));
-        assert!(symbol(&["no.such.symbol"]).is_none());
+        // Icons with the same symbol show one image, and so does a window
+        // that opens later.
+        assert!(icons.get_archive_filled() == shown);
+        assert!(symbol(&["archivebox"]) == shown);
     }
 }

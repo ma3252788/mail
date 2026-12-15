@@ -10,7 +10,7 @@
 //! channel, so the interface gives it the color of the text beside it.
 
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 
 #[cfg(target_os = "macos")]
 mod appkit;
@@ -34,20 +34,23 @@ const KEPT_SIZES: usize = 8;
 /// A drawn symbol: premultiplied RGBA, the first row at the top.
 type Pixels = SharedPixelBuffer<Rgba8Pixel>;
 
-/// An image of the symbol called `name`, `size` logical pixels wide and
-/// high where the interface gives it no size. `None` when this system has
-/// no symbol of that name: Apple adds symbols with each release, so an
-/// older system lacks the newer ones.
+/// An image of the newest of `names` that this system has a symbol for,
+/// `size` logical pixels wide and high where the interface gives it no
+/// size. Apple adds symbols with each release, so a name newer than the
+/// oldest system the app runs on is followed by an older one.
+///
+/// Nothing is asked of the system here: the image finds its symbol when it
+/// is first drawn. Looking up every icon's symbol as a window opens takes
+/// tens of milliseconds, most of them for icons the window never shows.
 ///
 /// A renderer asks the image for its pixels at the size it takes, which may
 /// be at every frame, so the image keeps what it drew: showing it again
 /// costs a reference count. Windows that show the same image share that.
-pub(crate) fn image(name: &'static str, size: u32) -> Option<Image> {
-    if !system::exists(name) {
-        return None;
-    }
+pub(crate) fn image(names: &'static [&'static str], size: u32) -> Image {
+    let chosen = OnceCell::new();
     let kept = RefCell::new(Vec::<((u32, u32), Option<Pixels>)>::new());
-    Some(Image::from_drawn(size, size, move |width, height| {
+    Image::from_drawn(size, size, move |width, height| {
+        let name = (*chosen.get_or_init(|| newest(names)))?;
         let mut kept = kept.borrow_mut();
         // The size used last is at the end, and the one at the front goes first.
         if let Some(position) = kept.iter().position(|(size, _)| *size == (width, height)) {
@@ -60,7 +63,16 @@ pub(crate) fn image(name: &'static str, size: u32) -> Option<Image> {
             kept.push(((width, height), draw(name, width, height)));
         }
         kept.last().and_then(|(_, pixels)| pixels.clone())
-    }))
+    })
+}
+
+/// The first of `names` that this system has. The last one is taken without
+/// asking, as a call the oldest system has needs no check of the system's
+/// version: `scripts/check-looks.py` holds the table of symbols to that.
+fn newest(names: &'static [&'static str]) -> Option<&'static str> {
+    let (oldest, newer) = names.split_last()?;
+    let found = newer.iter().copied().find(|name| system::exists(name));
+    Some(found.unwrap_or(oldest))
 }
 
 /// The symbol in a box of `width` x `height` pixels. Its point size is
@@ -200,8 +212,8 @@ mod tests {
     }
 
     #[test]
-    fn a_symbol_every_system_has_is_drawn_and_an_unknown_name_is_not() {
-        assert!(image("no.such.symbol.name", 24).is_none());
+    fn the_system_draws_a_symbol_as_a_black_template() {
+        assert!(draw("no.such.symbol", 32, 32).is_none());
         let pixels = draw("folder", 32, 32).unwrap();
         assert!(pixels.as_slice().iter().any(|pixel| pixel.a == 255));
         assert!(
@@ -210,8 +222,34 @@ mod tests {
                 .iter()
                 .all(|pixel| (pixel.r, pixel.g, pixel.b) == (0, 0, 0))
         );
-        // The corners of the box stay clear: the symbol is 0.8 of it.
+        // A folder is wider than it is tall, so the box's corner stays clear.
         assert_eq!(pixels.as_slice()[0].a, 0);
-        assert!(image("folder", 24).is_some());
+    }
+
+    #[test]
+    fn the_newest_name_the_system_has_is_chosen() {
+        assert_eq!(newest(&["folder", "no.such.symbol"]), Some("folder"));
+        assert_eq!(newest(&["no.such.symbol", "folder"]), Some("folder"));
+        // The oldest name isn't asked about.
+        assert_eq!(newest(&["no.such.symbol"]), Some("no.such.symbol"));
+        assert_eq!(newest(&[]), None);
+    }
+
+    #[test]
+    fn an_image_shows_the_newest_symbol_the_system_has() {
+        let drawn = |image: Image| {
+            let pixels = image.to_rgba8_premultiplied().unwrap();
+            assert_eq!((pixels.width(), pixels.height()), (24, 24));
+            pixels
+        };
+        let folder = drawn(image(&["folder"], 24));
+        assert!(folder.as_slice().iter().any(|pixel| pixel.a == 255));
+        let after_a_newer_name = drawn(image(&["no.such.symbol", "folder"], 24));
+        assert!(after_a_newer_name.as_slice() == folder.as_slice());
+        // A symbol the system lacks shows nothing.
+        let none = drawn(image(&["no.such.symbol"], 24));
+        assert!(none.as_slice().iter().all(|pixel| pixel.a == 0));
+        let no_names = drawn(image(&[], 24));
+        assert!(no_names.as_slice().iter().all(|pixel| pixel.a == 0));
     }
 }
