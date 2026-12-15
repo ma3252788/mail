@@ -1,0 +1,20 @@
+[package]
+name = "probe-plain"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# Slint as the app has it, with the core's new feature left off.
+[dependencies]
+slint = { version = "=1.19.1", default-features = false, features = [
+    "std",
+    "renderer-software",
+    "unstable-fontique-012",
+    "compat-1-2",
+] }
+i-slint-core = { version = "=1.19.1", default-features = false, features = ["svg", "image-decoders"] }
+
+# Without this, fontique links fontconfig when it is built and needs its
+# headers on the machine. With it the library is loaded when a font is asked for.
+[target.'cfg(target_os = "linux")'.dependencies]
+i-slint-common = { version = "=1.19.1", features = ["fontconfig-dlopen"] }

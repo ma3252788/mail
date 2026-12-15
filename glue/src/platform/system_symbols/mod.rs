@@ -172,7 +172,7 @@ fn ink(pixels: &Pixels) -> Option<Ink> {
             bottom = bottom.max(y + 1);
         }
     }
-    (right > 0).then(|| Ink {
+    (right > 0).then_some(Ink {
         left: left as f64,
         top: top as f64,
         right: right as f64,
@@ -260,6 +260,9 @@ fn bitmap(width: u32, height: u32, paint: impl FnOnce(&CGContext)) -> Option<Pix
     drop(context);
     Some(pixels)
 }
+
+#[cfg(test)]
+mod probe;
 
 #[cfg(test)]
 mod tests {

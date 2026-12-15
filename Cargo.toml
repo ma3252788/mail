@@ -2,10 +2,20 @@
 # Apple-style look's system symbols, as the app has them, against the app's
 # own copy of Slint's core with the patch that adds images the app draws.
 [workspace]
-members = ["glue"]
+members = ["glue", "plain"]
 exclude = ["crates"]
 resolver = "3"
 
 [patch.crates-io]
 i-slint-core = { path = "crates/i-slint-core" }
 i-slint-renderer-software = { path = "crates/i-slint-renderer-software" }
+
+# The app's release profile, for `plain`: what a build without the core's new
+# feature links must not depend on the patch.
+[profile.app]
+inherits = "release"
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "unwind"
+strip = "symbols"

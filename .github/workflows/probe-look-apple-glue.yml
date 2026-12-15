@@ -44,6 +44,74 @@ jobs:
         if: ${{ !cancelled() }}
         run: cargo clippy -p glue --features look-apple --all-targets -- -D warnings
 
+  plain:
+    name: Without the feature, the same program
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          uname -a; rustc -vV; cargo -V
+      - name: Only the program that leaves the feature off
+        run: |
+          # `glue` asks the core for `drawn-images`, which the core as it was
+          # does not have, so it is no member of either build.
+          sed -i 's/^members = \["glue", "plain"\]$/members = ["plain"]/' Cargo.toml
+          grep -n '^members = \["plain"\]$' Cargo.toml
+      - name: Build from the patched core
+        run: |
+          mkdir -p out
+          cargo build -v --profile app -p probe-plain 2>&1 | tee out/plain-patched-build.log
+          cp target/app/probe-plain out/plain-patched
+          out/plain-patched | tee out/plain-patched.log
+      - name: The feature is off in that build
+        run: |
+          grep -- '--crate-name i_slint_core ' out/plain-patched-build.log \
+            | tr ' ' '\n' | grep -x -A1 -- '--cfg' | grep 'feature=' | sort -u | tr '\n' ' ' \
+            | tee out/plain-core-features.txt
+          echo
+          grep -q 'feature="svg"' out/plain-core-features.txt
+          if grep -q 'drawn-images' out/plain-core-features.txt; then
+            echo "the build has the feature on"
+            exit 1
+          fi
+      - name: Take the patch out
+        run: |
+          git apply -R patches/slint-core/0007-drawn-images.patch
+          test ! -e crates/i-slint-core/graphics/image/drawn.rs
+          # pristine.sha256 lists every file of the app's two crates as they are in its tree.
+          sha256sum --quiet -c pristine.sha256
+          test "$(find crates -type f | wc -l)" = "$(wc -l < pristine.sha256)"
+          echo "the two crates are the app's again, byte for byte"
+      - name: Build from the core as it was
+        run: |
+          cargo build -v --profile app -p probe-plain 2>&1 | tee out/plain-pristine-build.log
+          # The core was compiled again, so the second program is not the first one's copy.
+          grep -c -- '--crate-name i_slint_core ' out/plain-pristine-build.log
+          cp target/app/probe-plain out/plain-pristine
+          out/plain-pristine | tee out/plain-pristine.log
+      - name: Compare the two programs
+        run: |
+          sha256sum out/plain-patched out/plain-pristine
+          ls -l out/plain-patched out/plain-pristine
+          diff out/plain-patched.log out/plain-pristine.log && echo "PLAIN both draw the same frames"
+          if cmp out/plain-patched out/plain-pristine; then
+            echo "PLAIN the two programs are the same, byte for byte"
+          else
+            # Where they differ, for whoever reads the result.
+            echo "PLAIN the two programs DIFFER"
+            echo "bytes that differ: $(cmp -l out/plain-patched out/plain-pristine 2>&1 | wc -l)"
+            cmp -l out/plain-patched out/plain-pristine 2>&1 | head -40 || true
+            readelf -S -W out/plain-patched || true
+            readelf -S -W out/plain-pristine || true
+            exit 1
+          fi
+
   mac:
     name: The system draws them (${{ matrix.system }})
     needs: cross
